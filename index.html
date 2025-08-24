@@ -1,0 +1,248 @@
+<!-- index.html -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Jarvis — Single-file Assistant</title>
+<style>
+:root{
+  --bg:#050505; --card:#0b0b0b; --glass:rgba(255,255,255,0.03);
+  --accent:#7afcff; --accent2:#7eff99; --muted:#7a7a7a;
+  --glass-2: rgba(255,255,255,0.02);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial}
+body{background:linear-gradient(180deg,#030303 0%, #090909 100%);display:flex;align-items:center;justify-content:center;padding:28px;color: #e6fff3}
+.app{width:980px;max-width:96vw;display:grid;grid-template-columns:420px 1fr;gap:18px}
+.panel{background:linear-gradient(180deg,var(--card),#060606);border-radius:14px;padding:18px;border:1px solid rgba(255,255,255,0.03);box-shadow:0 10px 40px rgba(0,0,0,.6);position:relative;overflow:hidden}
+.header{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.logo{width:44px;height:44px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:flex;align-items:center;justify-content:center;color:#001;font-weight:800;font-size:20px}
+.h1{font-size:18px;margin:0}
+.avatar-wrap{display:flex;align-items:center;justify-content:center;height:220px}
+#avatar{width:220px;height:220px;display:block;border-radius:14px;background:linear-gradient(180deg,#070707,#0e0e0e);box-shadow: inset 0 0 120px rgba(0,0,0,0.6), 0 12px 40px rgba(0,0,0,.6)}
+.controls{display:flex;gap:8px;margin-top:10px}
+.btn{background:var(--glass);border:1px solid rgba(255,255,255,0.04);padding:8px 10px;border-radius:10px;color:var(--accent);cursor:pointer;font-weight:600}
+.btn.primary{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#001}
+.small{font-size:13px;color:var(--muted)}
+
+.right{display:flex;flex-direction:column;height:100%}
+.chat{flex:1;background:linear-gradient(180deg,#040404,#080808);padding:14px;border-radius:12px;border:1px solid rgba(255,255,255,0.02);overflow:auto}
+.input-row{display:flex;gap:8px;margin-top:12px}
+.input{flex:1;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:inherit}
+.send{padding:12px 14px;border-radius:10px;border:none;background:linear-gradient(90deg,var(--accent),var(--accent2));cursor:pointer;font-weight:700;color:#001}
+.bubble{display:inline-block;padding:10px 14px;border-radius:14px;margin:8px 0;max-width:76%;line-height:1.4}
+.bubble.user{background:rgba(125,255,240,0.06);color:var(--accent2);margin-left:auto;border:1px solid rgba(125,255,240,.06)}
+.bubble.bot{background:rgba(125,255,240,0.03);color:var(--accent);border:1px solid rgba(125,255,240,.03)}
+.typing{height:6px;width:42px;border-radius:999px;background:linear-gradient(90deg,var(--accent),transparent);animation:typing 1s infinite}
+@keyframes typing{0%{transform:translateX(0);}50%{transform:translateX(6px);}100%{transform:translateX(0)}}
+.footer{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--muted);font-size:13px}
+
+/* avatar cube (pixel-grid) overlay */
+#vox { display:block; width:100%; height:100%; }
+.center {display:flex;align-items:center;justify-content:center;height:100%}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="panel">
+    <div class="header">
+      <div class="logo">J</div>
+      <div>
+        <div class="h1">Jarvis — Your Assistant</div>
+        <div class="small">Speak, type, and get things done.</div>
+      </div>
+    </div>
+
+    <div class="avatar-wrap">
+      <canvas id="vox" width="600" height="600"></canvas>
+    </div>
+
+    <div class="controls">
+      <button id="startBtn" class="btn">Start</button>
+      <button id="voiceToggle" class="btn">🎤 Voice</button>
+      <button id="aiToggle" class="btn">GPT: Off</button>
+      <div style="flex:1"></div>
+      <button id="themeBtn" class="btn">BW</button>
+    </div>
+  </div>
+
+  <div class="panel right">
+    <div class="chat" id="chat"></div>
+    <div class="input-row">
+      <input id="input" class="input" placeholder="Ask Jarvis to plan, remind, summarize..." />
+      <button id="send" class="send">Send</button>
+    </div>
+    <div class="footer">
+      <div id="status">Local demo • no API</div>
+      <div style="flex:1"></div>
+      <div class="small">Minhaj • Demo</div>
+    </div>
+  </div>
+</div>
+
+<script>
+/*
+Jarvis single-file assistant.
+- Local demo intelligence (task templates).
+- Optional: connect to your server/GPT by setting `USE_AI = true` and `AI_ENDPOINT`.
+- Advanced: server should proxy to OpenAI with key on server side.
+*/
+const USE_AI = false; // set true to enable fetch to AI_ENDPOINT
+const AI_ENDPOINT = '/api/chat'; // your backend route
+
+// UI
+const chat = document.getElementById('chat');
+const input = document.getElementById('input');
+const send = document.getElementById('send');
+const startBtn = document.getElementById('startBtn');
+const voiceToggle = document.getElementById('voiceToggle');
+const aiToggle = document.getElementById('aiToggle');
+const status = document.getElementById('status');
+
+let voiceEnabled = false;
+let aiOn = USE_AI;
+aiToggle.textContent = `GPT: ${aiOn? 'On' : 'Off'}`;
+
+// helper UI functions
+function pushUser(text){
+  const d = document.createElement('div'); d.className='bubble user'; d.innerText = text; chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
+}
+function pushBot(text, typing=false){
+  if (typing){
+    const p = document.createElement('div'); p.id='__typing'; p.className='bubble bot'; p.innerHTML = '<div class="typing"></div>'; chat.appendChild(p); chat.scrollTop = chat.scrollHeight;
+    return;
+  }
+  const tnode = document.getElementById('__typing'); if(tnode) tnode.remove();
+  const d = document.createElement('div'); d.className='bubble bot'; d.innerText = text; chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
+  speak(text);
+}
+
+// voice
+function speak(text){
+  if (!voiceEnabled) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-US';
+    u.pitch = 1.05;
+    u.rate = 0.95;
+    // prefer natural voice if available
+    const voices = speechSynthesis.getVoices();
+    const prefer = voices.find(v => /female|google|nat/i.test(v.name) || /en-US/.test(v.lang));
+    if (prefer) u.voice = prefer;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+    // animate mouth while speaking
+    mouthStart();
+    u.onend = ()=> mouthStop();
+  } catch(e){ console.warn(e) }
+}
+
+// simple local AI logic (task oriented)
+// returns Promise<string>
+async function localAI(message){
+  const m = message.toLowerCase();
+  if (m.includes('plan my day')) return "I'll build a plan: 8:00 — Breakfast. 9:00—12:00 Work block. 12:00 Lunch. 13:00—15:00 Meetings. 16:00 Quick walk. 18:00 Wrap up. Reminder set?";
+  if (m.includes('remind me') || m.includes('set reminder')) return "Okay. Tell me the reminder text and time in one line like: 'Remind me to call Ali at 6pm'";
+  if (m.includes('summary') || m.includes('summarize')) return "Paste the text you want summarized and I'll compress to 3 bullet points.";
+  if (m.includes('motivate') || m.includes('quote')) return "Quote: 'Action is a remedy to despair.' — instill momentum with a single 25-minute focus block now.";
+  if (m.includes('hello')||m.includes('hi')) return "Hello. I'm Jarvis. I can plan your day, set reminders, summarize text, and more. Try 'plan my day'.";
+  // fallback: small chatter
+  const answers = [
+    "I hear you. Tell me more.",
+    "Got it. Want me to set a reminder or make a short plan?",
+    "Noted. I can help with scheduling, drafting, and quick calculations."
+  ];
+  return answers[Math.floor(Math.random()*answers.length)];
+}
+
+// call AI (local or remote)
+async function callAI(message){
+  if (aiOn){
+    try {
+      pushBot('', true);
+      const res = await fetch(AI_ENDPOINT, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});
+      const j = await res.json();
+      const reply = j.reply || j.output || 'No answer';
+      pushBot(reply);
+      return reply;
+    } catch(e){
+      console.error(e);
+      pushBot('AI endpoint error. Falling back to local mode.');
+      const l = await localAI(message); pushBot(l); return l;
+    }
+  } else {
+    pushBot('', true);
+    await new Promise(r=>setTimeout(r, 600 + Math.random()*600));
+    const r = await localAI(message); pushBot(r); return r;
+  }
+}
+
+// input flow
+async function handleSend(){
+  const txt = input.value.trim(); if(!txt) return;
+  pushUser(txt); input.value='';
+  status.textContent = 'Processing...';
+  await callAI(txt);
+  status.textContent = aiOn? 'Connected GPT' : 'Local demo';
+}
+
+// events
+send.addEventListener('click', handleSend);
+input.addEventListener('keypress', e=>{ if(e.key==='Enter') handleSend(); });
+startBtn.addEventListener('click', ()=>{ pushBot("Hello. I'm ready. Try 'plan my day' or 'remind me to...'."); });
+voiceToggle.addEventListener('click', ()=>{ voiceEnabled = !voiceEnabled; voiceToggle.textContent = voiceEnabled? '🔊 Voice On' : '🎤 Voice'; });
+aiToggle.addEventListener('click', ()=>{ aiOn = !aiOn; aiToggle.textContent = `GPT: ${aiOn? 'On':'Off'}`; status.textContent = aiOn? 'Using GPT' : 'Local demo'; });
+
+// --- avatar voxel rendering + mouth animation
+const canvas = document.getElementById('vox'); const ctx = canvas.getContext('2d');
+const GRID = 16; const SIZE = Math.floor(canvas.width / GRID);
+let animMouth = false, mouthPhase = 0;
+
+function drawAvatar(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // background glow
+  const g = ctx.createRadialGradient(canvas.width/2, canvas.height/2, 10, canvas.width/2, canvas.height/2, canvas.width/1.4);
+  g.addColorStop(0, 'rgba(122,255,205,0.06)'); g.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // draw grid cubes for face
+  const offX = Math.floor(GRID/2)-4, offY = Math.floor(GRID/2)-4;
+  for(let y=0;y<9;y++){
+    for(let x=0;x<9;x++){
+      const vx = (canvas.width - 9*SIZE)/2 + x*SIZE;
+      const vy = (canvas.height - 9*SIZE)/2 + y*SIZE;
+      // basic skin
+      ctx.fillStyle = '#0d0d0d';
+      ctx.fillRect(vx+2, vy+2, SIZE-4, SIZE-4);
+      // inner shade
+      ctx.strokeStyle = 'rgba(255,255,255,0.02)'; ctx.strokeRect(vx+2,vy+2,SIZE-4,SIZE-4);
+    }
+  }
+  // eyes
+  ctx.fillStyle = '#bfffdc';
+  ctx.fillRect((canvas.width - 9*SIZE)/2 + 2*SIZE + 2, (canvas.height - 9*SIZE)/2 + 2*SIZE + 2, SIZE-6, SIZE-6);
+  ctx.fillRect((canvas.width - 9*SIZE)/2 + 6*SIZE + 2, (canvas.height - 9*SIZE)/2 + 2*SIZE + 2, SIZE-6, SIZE-6);
+  // mouth animated
+  const mY = (canvas.height - 9*SIZE)/2 + 6*SIZE + 2;
+  const mX = (canvas.width - 9*SIZE)/2 + 3*SIZE + 2;
+  const mouthOpen = animMouth? Math.abs(Math.sin(mouthPhase))*2 : 0;
+  for(let i=0;i<3;i++){
+    ctx.fillStyle = '#7afcff';
+    ctx.fillRect(mX + i*SIZE, mY, SIZE-6, SIZE-6 + mouthOpen);
+  }
+}
+
+function avatarLoop(ts){
+  if(animMouth) mouthPhase += 0.24;
+  drawAvatar();
+  requestAnimationFrame(avatarLoop);
+}
+requestAnimationFrame(avatarLoop);
+
+function mouthStart(){ animMouth = true; }
+function mouthStop(){ animMouth = false; mouthPhase = 0; }
+
+</script>
+</body>
+</html>
